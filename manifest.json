@@ -1,0 +1,10 @@
+{
+  "name": "My Offline Reader",
+  "short_name": "My Reader",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f0f11",
+  "theme_color": "#0f0f11"
+}
