@@ -1,10 +1,9 @@
-// Cấu hình LocalForage lưu trữ dữ liệu sách trên iOS 15
 localforage.config({
   name: 'OfflineReaderDB',
   storeName: 'books_store'
 });
 
-const MAX_COMIC_CACHE = 6; // Giới hạn 6 trang trong RAM cho iPhone 7 Plus (3GB RAM)
+const MAX_COMIC_CACHE = 6;
 let library = [];
 let currentBook = null;
 let currentZip = null;
@@ -21,10 +20,13 @@ const epubThemes = [
 ];
 let epubFontSize = 100;
 
-// Khởi chạy ứng dụng
 document.addEventListener('DOMContentLoaded', async () => {
-  await loadLibrary();
-  setupFileInput();
+  try {
+    await loadLibrary();
+  } catch (e) {
+    console.error('Lỗi tải thư viện:', e);
+  }
+  setupUniversalFileInput();
 });
 
 async function loadLibrary() {
@@ -37,81 +39,96 @@ async function saveLibraryMeta() {
   await localforage.setItem('library_meta', library);
 }
 
-// Thiết lập bộ chọn tệp hỗ trợ iOS Files (.cbz, .zip, .epub)
-function setupFileInput() {
-  const input = document.getElementById('file-input');
-  if (!input) return;
-
-  input.setAttribute('accept', '.cbz,.zip,.epub,application/epub+zip,application/zip,application/x-cbz,application/octet-stream');
-
-  input.addEventListener('change', async (e) => {
-    const files = Array.from(e.target.files || []);
-    if (!files.length) return;
-
-    showLoading(true, `Đang nạp ${files.length} tệp...`);
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      showLoading(true, `Đang xử lý (${i + 1}/${files.length}): ${file.name}`);
-      try {
-        await importSingleFileFast(file);
-      } catch (err) {
-        console.error('Lỗi nạp tệp:', file.name, err);
-        alert(`Không thể đọc tệp "${file.name}". Định dạng không hợp lệ hoặc tệp bị lỗi.`);
-      }
-      // Nhường luồng UI 30ms để Safari iOS 15 không bị treo
-      await new Promise((r) => setTimeout(r, 30));
-    }
-
-    await saveLibraryMeta();
-    renderLibrary();
-    showLoading(false);
-    input.value = '';
+// Tự động bắt sự kiện trên MỌI thẻ input[type="file"] trong index.html
+function setupUniversalFileInput() {
+  const inputs = document.querySelectorAll('input[type="file"]');
+  inputs.forEach((input) => {
+    input.setAttribute(
+      'accept',
+      '.cbz,.zip,.epub,application/epub+zip,application/zip,application/x-cbz,application/octet-stream'
+    );
+    input.onchange = async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      await handleIncomingFiles(files);
+      input.value = '';
+    };
   });
 }
 
-// Nạp nhanh: Lưu nguyên Blob + Chỉ trích xuất duy nhất 1 ảnh bìa thu nhỏ
-async function importSingleFileFast(file) {
+// Hỗ trợ luôn trường hợp index.html gọi trực tiếp onchange="handleFileSelect(event)" hoặc handleFiles(files)
+window.handleFileSelect = async function (e) {
+  const files = Array.from(e?.target?.files || e || []);
+  if (files.length) await handleIncomingFiles(files);
+};
+window.handleFiles = window.handleFileSelect;
+
+async function handleIncomingFiles(files) {
+  showLoading(true, `Đang nạp ${files.length} tệp...`);
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      showLoading(true, `Đang xử lý (${i + 1}/${files.length}): ${file.name}`);
+      await new Promise((r) => setTimeout(r, 50)); // Nhường luồng vẽ UI trước khi đọc file
+      try {
+        await importSingleFileSafe(file);
+      } catch (err) {
+        console.error('Lỗi nạp tệp:', file.name, err);
+        alert(`Lỗi khi đọc "${file.name}": ${err.message || 'Tệp quá lớn hoặc không hợp lệ'}`);
+      }
+    }
+    await saveLibraryMeta();
+    renderLibrary();
+  } finally {
+    // Luôn tắt màn hình chờ dù thành công hay lỗi, tránh đơ app
+    showLoading(false);
+  }
+}
+
+async function importSingleFileSafe(file) {
   const nameLower = file.name.toLowerCase();
   const isEpub = nameLower.endsWith('.epub');
   const isComic = nameLower.endsWith('.cbz') || nameLower.endsWith('.zip');
-
-  if (!isEpub && !isComic) return;
+  if (!isEpub && !isComic) {
+    throw new Error('Chỉ hỗ trợ định dạng .cbz, .zip hoặc .epub');
+  }
 
   const id = 'book_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
   const title = file.name.replace(/\.(cbz|zip|epub)$/i, '');
   let coverDataUrl = '';
   let totalPages = 0;
 
+  // Đọc sang ArrayBuffer để Safari iOS 15 lưu IndexedDB ổn định hơn File Blob
+  const arrayBuffer = await file.arrayBuffer();
+
   if (isComic) {
-    const zip = await JSZip.loadAsync(file);
+    const zip = await JSZip.loadAsync(arrayBuffer);
     const imageEntries = Object.keys(zip.files)
       .filter((name) => !zip.files[name].dir && /\.(jpe?g|png|webp|gif)$/i.test(name) && !name.startsWith('__MACOSX'))
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
 
     totalPages = imageEntries.length;
-    if (totalPages === 0) throw new Error('Không tìm thấy trang ảnh trong CBZ');
+    if (totalPages === 0) throw new Error('Không tìm thấy ảnh bên trong tệp CBZ');
 
-    // Chỉ giải nén đúng trang đầu tiên để làm thumbnail
     const firstBlob = await zip.files[imageEntries[0]].async('blob');
-    coverDataUrl = await createCompressedThumbnail(firstBlob, 320);
+    coverDataUrl = await createCompressedThumbnail(firstBlob, 300);
   } else if (isEpub) {
     try {
-      const tempBook = ePub(file);
+      const tempBook = ePub(arrayBuffer);
       await tempBook.ready;
       const coverUrl = await tempBook.coverUrl();
       if (coverUrl) {
         const res = await fetch(coverUrl);
         const coverBlob = await res.blob();
-        coverDataUrl = await createCompressedThumbnail(coverBlob, 320);
+        coverDataUrl = await createCompressedThumbnail(coverBlob, 300);
       }
       tempBook.destroy();
     } catch (e) {
-      console.warn('EPUB không có ảnh bìa chuẩn, dùng bìa mặc định:', e);
+      console.warn('Bỏ qua ảnh bìa EPUB:', e);
     }
   }
 
-  // Lưu nguyên khối file vào IndexedDB (tốc độ ghi cực nhanh)
-  await localforage.setItem(id + '_blob', file);
+  await localforage.setItem(id + '_data', arrayBuffer);
 
   library.unshift({
     id,
@@ -124,8 +141,7 @@ async function importSingleFileFast(file) {
   });
 }
 
-// Nén ảnh bìa xuống 320px (JPEG 0.72) để load tủ sách tức thì trên iPhone 7 Plus
-function createCompressedThumbnail(blob, maxWidth = 320) {
+function createCompressedThumbnail(blob, maxWidth = 300) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(blob);
     const img = new Image();
@@ -139,7 +155,7 @@ function createCompressedThumbnail(blob, maxWidth = 320) {
         canvas.height = h;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
         URL.revokeObjectURL(url);
         resolve(dataUrl);
       } catch (err) {
@@ -155,9 +171,13 @@ function createCompressedThumbnail(blob, maxWidth = 320) {
   });
 }
 
-// Hiển thị tủ sách tối giản với bìa sạch và số trang (ví dụ: 1/32)
 function renderLibrary() {
-  const grid = document.getElementById('library-grid') || document.getElementById('book-list');
+  // Tự dò vùng chứa tủ sách theo các ID phổ biến
+  const grid =
+    document.getElementById('library-grid') ||
+    document.getElementById('book-list') ||
+    document.getElementById('books-grid') ||
+    document.querySelector('.book-grid');
   if (!grid) return;
 
   if (library.length === 0) {
@@ -173,7 +193,7 @@ function renderLibrary() {
         : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;padding:12px;text-align:center;background:#222;color:#eee;font-size:13px;font-weight:600;">${escapeHtml(book.title)}</div>`;
 
       return `
-        <div class="book-card" data-id="${book.id}" onclick="openBook('${book.id}')" oncontextmenu="confirmDeleteBook(event, '${book.id}')" style="cursor:pointer;user-select:none;">
+        <div class="book-card" data-id="${book.id}" onclick="openBook('${book.id}')" style="cursor:pointer;user-select:none;">
           <div style="aspect-ratio:2/3;border-radius:8px;overflow:hidden;background:#1c1c1e;box-shadow:0 2px 8px rgba(0,0,0,0.25);">
             ${coverHtml}
           </div>
@@ -184,23 +204,20 @@ function renderLibrary() {
     })
     .join('');
 
-  // Hỗ trợ nhấn giữ trên cảm ứng iOS để xóa sách
   grid.querySelectorAll('.book-card').forEach((card) => {
     let pressTimer = null;
-    card.addEventListener('touchstart', () => {
-      pressTimer = setTimeout(() => {
-        const id = card.getAttribute('data-id');
-        deleteBookById(id);
-      }, 650);
-    }, { passive: true });
+    card.addEventListener(
+      'touchstart',
+      () => {
+        pressTimer = setTimeout(() => {
+          deleteBookById(card.getAttribute('data-id'));
+        }, 650);
+      },
+      { passive: true }
+    );
     card.addEventListener('touchend', () => clearTimeout(pressTimer));
     card.addEventListener('touchmove', () => clearTimeout(pressTimer));
   });
-}
-
-function confirmDeleteBook(e, id) {
-  e.preventDefault();
-  deleteBookById(id);
 }
 
 async function deleteBookById(id) {
@@ -209,69 +226,69 @@ async function deleteBookById(id) {
   if (!confirm(`Xóa "${book.title}" khỏi thư viện?`)) return;
 
   library = library.filter((b) => b.id !== id);
+  await localforage.removeItem(id + '_data');
   await localforage.removeItem(id + '_blob');
   await saveLibraryMeta();
   renderLibrary();
 }
 
-// Mở đọc sách (Giải nén Lazy theo từng trang cho CBZ)
 async function openBook(id) {
   const book = library.find((b) => b.id === id);
   if (!book) return;
 
   showLoading(true, 'Đang mở sách...');
-  currentBook = book;
-  clearComicRamCache();
+  try {
+    currentBook = book;
+    clearComicRamCache();
 
-  const fileBlob = await localforage.getItem(id + '_blob');
-  if (!fileBlob) {
+    const fileData = (await localforage.getItem(id + '_data')) || (await localforage.getItem(id + '_blob'));
+    if (!fileData) {
+      alert('Không tìm thấy dữ liệu tệp trong bộ nhớ.');
+      return;
+    }
+
+    document.getElementById('library-view')?.style.setProperty('display', 'none');
+    document.getElementById('reader').style.display = 'block';
+
+    if (book.type === 'cbz') {
+      document.getElementById('comic-view').style.display = 'flex';
+      document.getElementById('epub-view').style.display = 'none';
+      const epubCtrl = document.getElementById('epub-controls');
+      if (epubCtrl) epubCtrl.style.display = 'none';
+
+      currentZip = await JSZip.loadAsync(fileData);
+      comicPages = Object.keys(currentZip.files)
+        .filter((name) => !currentZip.files[name].dir && /\.(jpe?g|png|webp|gif)$/i.test(name) && !name.startsWith('__MACOSX'))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+
+      book.totalPages = comicPages.length;
+      currentPageIndex = Math.min(book.currentPage || 0, comicPages.length - 1);
+      await showComicPage(currentPageIndex);
+    } else {
+      document.getElementById('comic-view').style.display = 'none';
+      document.getElementById('epub-view').style.display = 'block';
+      const epubCtrl = document.getElementById('epub-controls');
+      if (epubCtrl) epubCtrl.style.display = 'flex';
+
+      const epubArea = document.getElementById('epub-area');
+      epubArea.innerHTML = '';
+      epubBook = ePub(fileData);
+      epubRendition = epubBook.renderTo('epub-area', {
+        width: '100%',
+        height: '100%',
+        flow: 'paginated'
+      });
+      await epubRendition.display(book.lastCfi || undefined);
+      epubRendition.on('relocated', (location) => {
+        book.lastCfi = location.start.cfi;
+        saveLibraryMeta();
+      });
+    }
+  } finally {
     showLoading(false);
-    alert('Không tìm thấy dữ liệu tệp trong bộ nhớ.');
-    return;
   }
-
-  document.getElementById('library-view')?.style.setProperty('display', 'none');
-  document.getElementById('reader').style.display = 'block';
-
-  if (book.type === 'cbz') {
-    document.getElementById('comic-view').style.display = 'flex';
-    document.getElementById('epub-view').style.display = 'none';
-    const epubCtrl = document.getElementById('epub-controls');
-    if (epubCtrl) epubCtrl.style.display = 'none';
-
-    currentZip = await JSZip.loadAsync(fileBlob);
-    comicPages = Object.keys(currentZip.files)
-      .filter((name) => !currentZip.files[name].dir && /\.(jpe?g|png|webp|gif)$/i.test(name) && !name.startsWith('__MACOSX'))
-      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
-
-    book.totalPages = comicPages.length;
-    currentPageIndex = Math.min(book.currentPage || 0, comicPages.length - 1);
-    await showComicPage(currentPageIndex);
-  } else {
-    document.getElementById('comic-view').style.display = 'none';
-    document.getElementById('epub-view').style.display = 'block';
-    const epubCtrl = document.getElementById('epub-controls');
-    if (epubCtrl) epubCtrl.style.display = 'flex';
-
-    const epubArea = document.getElementById('epub-area');
-    epubArea.innerHTML = '';
-    epubBook = ePub(fileBlob);
-    epubRendition = epubBook.renderTo('epub-area', {
-      width: '100%',
-      height: '100%',
-      flow: 'paginated'
-    });
-    await epubRendition.display(book.lastCfi || undefined);
-    epubRendition.on('relocated', (location) => {
-      book.lastCfi = location.start.cfi;
-      saveLibraryMeta();
-    });
-  }
-
-  showLoading(false);
 }
 
-// Sliding Window Cache: Chỉ giữ tối đa 6 trang trong RAM iPhone 7 Plus
 async function getComicPageUrl(index) {
   if (index < 0 || index >= comicPages.length) return null;
   if (pageUrlCache.has(index)) return pageUrlCache.get(index);
@@ -280,7 +297,6 @@ async function getComicPageUrl(index) {
   const url = URL.createObjectURL(blob);
   pageUrlCache.set(index, url);
 
-  // Giải phóng trang xa nhất nếu vượt quá 6 trang
   if (pageUrlCache.size > MAX_COMIC_CACHE) {
     let farthestKey = null;
     let maxDist = -1;
@@ -312,7 +328,6 @@ async function showComicPage(index) {
     saveLibraryMeta();
   }
 
-  // Tải trước ngầm 1 trang kế tiếp và 1 trang trước đó
   if (index + 1 < comicPages.length) getComicPageUrl(index + 1);
   if (index - 1 >= 0) getComicPageUrl(index - 1);
 }
@@ -394,7 +409,8 @@ function showLoading(visible, text = 'Đang xử lý...') {
   if (!loader) {
     loader = document.createElement('div');
     loader.id = 'app-loader';
-    loader.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.75);color:#fff;display:none;align-items:center;justify-content:center;z-index:9999;font-size:15px;padding:20px;text-align:center;';
+    loader.style.cssText =
+      'position:fixed;inset:0;background:rgba(0,0,0,0.75);color:#fff;display:none;align-items:center;justify-content:center;z-index:9999;font-size:15px;padding:20px;text-align:center;';
     document.body.appendChild(loader);
   }
   loader.textContent = text;
