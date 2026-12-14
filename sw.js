@@ -1,4 +1,4 @@
-const CACHE_NAME = 'offline-reader-v5';
+const CACHE_NAME = 'offline-reader-v7';
 
 const CORE_ASSETS = [
   './',
@@ -13,11 +13,16 @@ const CDN_ASSETS = [
   'https://cdnjs.cloudflare.com/ajax/libs/localforage/1.10.0/localforage.min.js'
 ];
 
+// ĐÂY LÀ PHẦN INSTALL ĐÃ THÊM SẴN ICON.JPG
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
       await cache.addAll(CORE_ASSETS);
+      try {
+        const iconRes = await fetch('./icon.jpg');
+        if (iconRes.ok) await cache.put('./icon.jpg', iconRes);
+      } catch (e) {}
       for (const url of CDN_ASSETS) {
         try {
           const response = await fetch(url, { mode: 'cors' });
