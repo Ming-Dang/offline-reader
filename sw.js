@@ -1,4 +1,4 @@
-const CACHE_NAME = 'offline-reader-v3';
+const CACHE_NAME = 'offline-reader-v2';
 
 const CORE_ASSETS = [
   './',
