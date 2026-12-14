@@ -6,6 +6,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="My Reader" />
+  <!-- Biểu tượng App ngoài màn hình chính iPhone -->
+  <link rel="apple-touch-icon" sizes="180x180" href="icon.png" />
+  <link rel="icon" type="image/png" href="icon.png" />
   <link rel="manifest" href="manifest.json" />
   <title>My Offline Reader</title>
 
@@ -42,7 +45,6 @@
       -webkit-user-select: none;
     }
 
-    /* HEADER GỌN NHẸ */
     header {
       position: sticky;
       top: 0;
@@ -106,7 +108,6 @@
     }
     .btn-import:active { transform: scale(0.93); opacity: 0.85; }
 
-    /* THANH TÌM KIẾM THU NHỎ */
     .search-box {
       position: relative;
       display: flex;
@@ -152,7 +153,6 @@
       cursor: pointer;
     }
 
-    /* FILTER CHIPS */
     .filters {
       display: flex;
       gap: 6px;
@@ -176,7 +176,6 @@
     .chip.active { background: var(--text); color: var(--bg); }
     .chip:active { transform: scale(0.95); }
 
-    /* VIEWS CONTAINER */
     .view-section {
       padding: 14px 16px;
       animation: fadeSlideIn 0.22s var(--ease-spring);
@@ -186,7 +185,6 @@
       to { opacity: 1; transform: translateY(0); }
     }
 
-    /* UNIFIED CLEAN BOOK GRID (3 cột chuẩn trên iPhone 7 Plus 414px) */
     .book-grid {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
@@ -254,7 +252,6 @@
       font-variant-numeric: tabular-nums;
     }
 
-    /* BOTTOM TAB BAR 4 MỤC DÍNH ĐÁY MÀN HÌNH */
     .bottom-tabbar {
       position: fixed;
       left: 0;
@@ -328,7 +325,6 @@
       letter-spacing: -0.1px;
     }
 
-    /* IOS ACTION SHEET */
     .sheet-backdrop {
       position: fixed;
       inset: 0;
@@ -392,7 +388,6 @@
     .sheet-btn.danger { color: var(--red); font-weight: 600; }
     .sheet-btn.cancel { font-weight: 600; }
 
-    /* EMPTY STATE */
     .empty-state {
       grid-column: 1 / -1;
       text-align: center;
@@ -402,7 +397,6 @@
       line-height: 1.6;
     }
 
-    /* READER OVERLAY (100% Tràn viền) */
     #reader {
       position: fixed;
       inset: 0;
@@ -421,7 +415,6 @@
       pointer-events: auto;
     }
 
-    /* FLOATING HUD */
     .reader-hud {
       position: fixed;
       top: calc(10px + env(safe-area-inset-top));
@@ -465,7 +458,6 @@
     }
     .hud-btn:active { opacity: 0.7; }
 
-    /* COMIC VIEWER */
     #comic-view {
       width: 100vw;
       height: 100vh;
@@ -481,10 +473,10 @@
       display: block;
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
+      z-index: 106;
     }
     #comic-view.vertical .v-page-slot {
       width: 100%;
-      min-height: 520px;
       background: #0a0a0c;
       display: flex;
       align-items: center;
@@ -492,6 +484,7 @@
     }
     #comic-view.vertical img {
       width: 100%;
+      height: auto;
       display: block;
       margin: 0 auto;
     }
@@ -503,7 +496,6 @@
       will-change: transform;
     }
 
-    /* TOUCH ZONES */
     .tap-zone {
       position: fixed;
       top: 0;
@@ -514,7 +506,6 @@
     .tap-center { left: 28%; width: 44%; }
     .tap-right { right: 0; width: 28%; }
 
-    /* EPUB VIEWER */
     #epub-view {
       width: 100vw;
       height: 100vh;
@@ -577,8 +568,9 @@
         <h1 id="page-heading">Đang đọc</h1>
       </div>
       <button class="btn-import" onclick="document.getElementById('file-input').click()">+ Thêm từ Tệp</button>
-      <!-- Mở rộng accept để Safari iOS 15.8.8 không làm mờ file .cbz trong ứng dụng Tệp -->
       <input type="file" id="file-input" accept=".cbz,.zip,.epub,application/zip,application/x-cbz,application/epub+zip,application/octet-stream" multiple hidden />
+      <!-- Input ẩn chọn ảnh bìa custom cho từng cuốn truyện -->
+      <input type="file" id="cover-input" accept="image/*" hidden />
     </div>
 
     <div class="search-box">
@@ -596,27 +588,22 @@
     </div>
   </header>
 
-  <!-- TRANG 1: ĐANG ĐỌC DỞ -->
   <main id="view-reading" class="view-section">
     <div id="reading-grid" class="book-grid"></div>
   </main>
 
-  <!-- TRANG 2: THƯ VIỆN TỔNG (Đầy đủ từng tập lẻ) -->
   <main id="view-library" class="view-section" style="display: none;">
     <div id="library-grid" class="book-grid"></div>
   </main>
 
-  <!-- TRANG 3: BỘ TRUYỆN (Tự động gom nhóm theo Series) -->
   <main id="view-series" class="view-section" style="display: none;">
     <div id="series-grid" class="book-grid"></div>
   </main>
 
-  <!-- TRANG 4: CHƯA ĐỌC (Chưa mở lần nào) -->
   <main id="view-unread" class="view-section" style="display: none;">
     <div id="unread-grid" class="book-grid"></div>
   </main>
 
-  <!-- FOOTER TAB BAR 4 MỤC CỐ ĐỊNH Ở ĐÁY MÀN HÌNH -->
   <nav class="bottom-tabbar">
     <button class="tab-item active" id="tab-reading" onclick="switchTab('reading')">
       <div class="tab-icon-wrap">
@@ -671,6 +658,7 @@
     <div class="sheet-group">
       <div class="sheet-header" id="sheet-title">Tên truyện</div>
       <button class="sheet-btn" id="sheet-open-btn">Đọc ngay</button>
+      <button class="sheet-btn" id="sheet-cover-btn">Đổi ảnh bìa</button>
       <button class="sheet-btn" id="sheet-unpin-btn" style="display:none;">Đưa về mục Chưa đọc</button>
       <button class="sheet-btn" id="sheet-toggle-done-btn">Đánh dấu đã đọc xong</button>
       <button class="sheet-btn danger" id="sheet-delete-btn">Xóa vĩnh viễn</button>
@@ -707,7 +695,7 @@
     <div class="tap-zone tap-center" onclick="toggleReaderUI()"></div>
     <div class="tap-zone tap-right" onclick="nextPage()"></div>
 
-    <div id="comic-view">
+    <div id="comic-view" onclick="handleComicViewTap(event)">
       <img id="comic-img" src="" alt="" />
     </div>
 
@@ -724,7 +712,7 @@
     </div>
   </div>
 
-  <div id="loading">Đang xử lý file...</div>
+  <div id="loading">Đang xử lý...</div>
 
   <script src="app.js"></script>
 </body>

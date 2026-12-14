@@ -3,9 +3,9 @@ localforage.config({
   storeName: 'books_store'
 });
 
-const MAX_COMIC_CACHE = 5; // Giới hạn 5 trang trong RAM cho iPhone 7 Plus (3GB RAM)
+const MAX_COMIC_CACHE = 5;
 let library = [];
-let activeTab = 'reading'; // 'reading' | 'library' | 'series' | 'unread'
+let activeTab = 'reading';
 let activeSeriesName = null;
 let libraryFilter = 'all';
 let searchQuery = '';
@@ -28,6 +28,7 @@ const epubThemes = [
 ];
 let epubFontSize = 100;
 let sheetTargetBookId = null;
+let customCoverTargetId = null;
 let isOpeningBook = false;
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -36,7 +37,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderAllViews();
 });
 
-// Tự động khôi phục phiên đọc nếu iOS thu hồi RAM khi thoát app tạm thời
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible' && currentBook && currentBook.type === 'cbz' && !currentZip) {
     await reopenActiveComicSilent();
@@ -70,6 +70,31 @@ function setupInputsAndFilters() {
     });
   }
 
+  // Xử lý khi chọn ảnh bìa tùy chỉnh cho cuốn truyện
+  const coverInput = document.getElementById('cover-input');
+  if (coverInput) {
+    coverInput.addEventListener('change', async (e) => {
+      const imgFile = e.target.files?.[0];
+      if (!imgFile || !customCoverTargetId) return;
+      setLoading(true, 'Đang cập nhật ảnh bìa...');
+      try {
+        const book = library.find((b) => b.id === customCoverTargetId);
+        if (book) {
+          const thumbDataUrl = await createCompressedThumbnail(imgFile, 360);
+          if (thumbDataUrl) {
+            book.cover = thumbDataUrl;
+            await saveLibraryMeta();
+            renderAllViews();
+          }
+        }
+      } finally {
+        customCoverTargetId = null;
+        coverInput.value = '';
+        setLoading(false);
+      }
+    });
+  }
+
   const searchInput = document.getElementById('search-input');
   const clearBtn = document.getElementById('clear-search');
   if (searchInput) {
@@ -99,7 +124,6 @@ window.clearSearch = function () {
   renderAllViews();
 };
 
-// NẠP NHANH: Lưu nguyên Blob + Chỉ giải nén trang 1 tạo thumbnail 300px
 async function handleImportFiles(files) {
   setLoading(true, `Đang nạp ${files.length} tệp...`);
   try {
@@ -133,7 +157,6 @@ async function importSingleFile(file) {
   let coverDataUrl = '';
   let pageNames = [];
 
-  // Đóng gói Blob chuẩn giúp Safari iOS 15 đọc từng phần cực nhanh, không treo RAM
   const fileBlob = new Blob([await file.arrayBuffer()], { type: file.type || 'application/octet-stream' });
 
   if (isComic) {
@@ -145,7 +168,7 @@ async function importSingleFile(file) {
     if (pageNames.length === 0) throw new Error('Không tìm thấy ảnh trong tệp truyện');
 
     const firstBlob = await zip.files[pageNames[0]].async('blob');
-    coverDataUrl = await createCompressedThumbnail(firstBlob, 300);
+    coverDataUrl = await createCompressedThumbnail(firstBlob, 320);
   } else {
     try {
       const tempBook = ePub(fileBlob);
@@ -154,12 +177,10 @@ async function importSingleFile(file) {
       if (coverUrl) {
         const res = await fetch(coverUrl);
         const cBlob = await res.blob();
-        coverDataUrl = await createCompressedThumbnail(cBlob, 300);
+        coverDataUrl = await createCompressedThumbnail(cBlob, 320);
       }
       tempBook.destroy();
-    } catch (e) {
-      // Bỏ qua nếu EPUB không có ảnh bìa chuẩn
-    }
+    } catch (e) {}
   }
 
   await localforage.setItem(id + '_blob', fileBlob);
@@ -172,7 +193,7 @@ async function importSingleFile(file) {
     cover: coverDataUrl,
     currentPage: 0,
     totalPages: pageNames.length || 1,
-    status: 'unread', // 'unread' | 'reading' | 'done'
+    status: 'unread',
     addedAt: Date.now(),
     lastReadAt: 0
   });
@@ -185,7 +206,7 @@ function extractSeriesName(title) {
   return clean || title;
 }
 
-function createCompressedThumbnail(blob, maxWidth = 300) {
+function createCompressedThumbnail(blob, maxWidth = 320) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(blob);
     const img = new Image();
@@ -198,7 +219,7 @@ function createCompressedThumbnail(blob, maxWidth = 300) {
         canvas.width = w;
         canvas.height = h;
         canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
         URL.revokeObjectURL(url);
         resolve(dataUrl);
       } catch (e) {
@@ -214,7 +235,6 @@ function createCompressedThumbnail(blob, maxWidth = 300) {
   });
 }
 
-// ĐIỀU HƯỚNG 4 TAB & SERIES
 window.switchTab = function (tab) {
   activeTab = tab;
   activeSeriesName = null;
@@ -443,7 +463,7 @@ function renderBookCards(container, books, emptyMsg) {
   });
 }
 
-// ACTION SHEET NHẤN GIỮ BÌA
+// ACTION SHEET NHẤN GIỮ BÌA (CÓ TÙY CHỌN ĐỔI ẢNH BÌA)
 function openActionSheet(id) {
   const book = library.find((b) => b.id === id);
   if (!book) return;
@@ -459,6 +479,11 @@ function openActionSheet(id) {
   document.getElementById('sheet-open-btn').onclick = () => {
     closeActionSheet();
     openBook(id);
+  };
+  document.getElementById('sheet-cover-btn').onclick = () => {
+    closeActionSheet();
+    customCoverTargetId = id;
+    document.getElementById('cover-input').click();
   };
   unpinBtn.onclick = async () => {
     book.status = 'unread';
@@ -500,7 +525,6 @@ async function deleteBook(id) {
   renderAllViews();
 }
 
-// MỞ ĐỌC TRUYỆN NHANH & KHỚP CLASS #reader.open
 window.openBook = async function (id) {
   if (isOpeningBook) return;
   const book = library.find((b) => b.id === id);
@@ -538,6 +562,7 @@ window.openBook = async function (id) {
       epubView.style.display = 'none';
       if (comicCtrl) comicCtrl.style.display = 'flex';
       if (epubCtrl) epubCtrl.style.display = 'none';
+      setTapZonesVisible(!isComicVertical);
 
       currentZip = await JSZip.loadAsync(fileBlob);
       comicPages = Object.keys(currentZip.files)
@@ -558,6 +583,7 @@ window.openBook = async function (id) {
       epubView.style.display = 'block';
       if (comicCtrl) comicCtrl.style.display = 'none';
       if (epubCtrl) epubCtrl.style.display = 'flex';
+      setTapZonesVisible(true);
 
       const epubArea = document.getElementById('epub-area');
       epubArea.innerHTML = '';
@@ -600,13 +626,26 @@ async function reopenActiveComicSilent() {
     comicPages = Object.keys(currentZip.files)
       .filter((name) => !currentZip.files[name].dir && /\.(jpe?g|png|webp|gif)$/i.test(name) && !name.startsWith('__MACOSX'))
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
-    if (!isComicVertical) {
+    if (isComicVertical) {
+      await setupVerticalComicView();
+    } else {
       await showComicPage(currentPageIndex);
     }
-  } catch (e) {
-    console.warn('Khôi phục nền:', e);
-  }
+  } catch (e) {}
 }
+
+function setTapZonesVisible(visible) {
+  document.querySelectorAll('.tap-zone').forEach((z) => {
+    z.style.display = visible ? 'block' : 'none';
+  });
+}
+
+// Chạm vào màn hình khi ở chế độ cuộn dọc để ẩn/hiện thanh HUD
+window.handleComicViewTap = function (e) {
+  if (!isComicVertical) return;
+  if (e.target.closest('.hud-pill')) return;
+  toggleReaderUI();
+};
 
 async function getComicPageUrl(index) {
   if (!currentZip || index < 0 || index >= comicPages.length) return null;
@@ -652,13 +691,15 @@ async function showComicPage(index) {
   if (index - 1 >= 0) getComicPageUrl(index - 1);
 }
 
-// CHẾ ĐỘ CUỘN DỌC LAZY LOADING CHO IPHONE 7 PLUS
+// CHẾ ĐỘ CUỘN DỌC TỐI ƯU CHO IPHONE 7 PLUS (KHÔNG NHẢY TRANG, KHÔNG TRẮNG ẢNH)
 window.toggleComicMode = async function () {
   if (!currentBook || currentBook.type !== 'cbz') return;
   isComicVertical = !isComicVertical;
   const btn = document.getElementById('btn-comic-mode');
   const comicView = document.getElementById('comic-view');
   if (btn) btn.textContent = isComicVertical ? 'Lật trang' : 'Cuộn dọc';
+
+  setTapZonesVisible(!isComicVertical);
 
   if (isComicVertical) {
     comicView.classList.add('vertical');
@@ -677,43 +718,88 @@ async function setupVerticalComicView() {
   const comicView = document.getElementById('comic-view');
   if (verticalObserver) verticalObserver.disconnect();
 
+  const VERTICAL_WINDOW = 8;
+  const activeLoads = new Set();
+
   comicView.innerHTML = comicPages
-    .map((_, idx) => `<div class="v-page-slot" data-index="${idx}"><img alt="" /></div>`)
+    .map((_, idx) => `<div class="v-page-slot" data-index="${idx}" style="min-height:60vh;background:#0a0a0c;"><img alt="" /></div>`)
     .join('');
 
   const slots = comicView.querySelectorAll('.v-page-slot');
-  verticalObserver = new IntersectionObserver(
-    (entries) => {
-      entries.forEach(async (entry) => {
-        const idx = Number(entry.target.getAttribute('data-index'));
-        const img = entry.target.querySelector('img');
-        if (entry.isIntersecting) {
-          currentPageIndex = idx;
-          document.getElementById('reader-status').textContent = `${idx + 1} / ${comicPages.length}`;
-          if (currentBook) {
-            currentBook.currentPage = idx;
-            saveLibraryMeta();
-          }
-          if (img && !img.src) {
-            const url = await getComicPageUrl(idx);
-            if (url) img.src = url;
-          }
-        } else if (img && img.src && Math.abs(idx - currentPageIndex) > 4) {
+
+  const loadSlotImage = async (idx) => {
+    if (idx < 0 || idx >= comicPages.length || activeLoads.has(idx) || !currentZip) return;
+    const slot = slots[idx];
+    const img = slot?.querySelector('img');
+    if (!img || img.getAttribute('src')) return;
+
+    activeLoads.add(idx);
+    try {
+      const blob = await currentZip.files[comicPages[idx]].async('blob');
+      const url = URL.createObjectURL(blob);
+      pageUrlCache.set(idx, url);
+      img.onload = () => {
+        slot.style.minHeight = 'auto';
+      };
+      img.src = url;
+    } finally {
+      activeLoads.delete(idx);
+    }
+  };
+
+  const unloadFarImages = (centerIdx) => {
+    for (const [key, url] of pageUrlCache.entries()) {
+      if (Math.abs(key - centerIdx) > VERTICAL_WINDOW) {
+        const img = slots[key]?.querySelector('img');
+        if (img) {
+          const h = slots[key].offsetHeight;
+          if (h > 100) slots[key].style.minHeight = h + 'px';
           img.removeAttribute('src');
         }
+        URL.revokeObjectURL(url);
+        pageUrlCache.delete(key);
+      }
+    }
+  };
+
+  verticalObserver = new IntersectionObserver(
+    (entries) => {
+      let visibleIndex = currentPageIndex;
+      entries.forEach((entry) => {
+        const idx = Number(entry.target.getAttribute('data-index'));
+        if (entry.isIntersecting) {
+          visibleIndex = idx;
+          loadSlotImage(idx);
+          loadSlotImage(idx + 1);
+          loadSlotImage(idx - 1);
+        }
       });
+
+      if (visibleIndex !== currentPageIndex) {
+        currentPageIndex = visibleIndex;
+        document.getElementById('reader-status').textContent = `${currentPageIndex + 1} / ${comicPages.length}`;
+        if (currentBook) {
+          currentBook.currentPage = currentPageIndex;
+          if (currentPageIndex === comicPages.length - 1) currentBook.status = 'done';
+          saveLibraryMeta();
+        }
+        unloadFarImages(currentPageIndex);
+      }
     },
-    { root: comicView, rootMargin: '400px 0px' }
+    { root: comicView, rootMargin: '600px 0px' }
   );
 
   slots.forEach((slot) => verticalObserver.observe(slot));
+
+  await loadSlotImage(currentPageIndex);
   if (slots[currentPageIndex]) {
-    slots[currentPageIndex].scrollIntoView();
+    slots[currentPageIndex].scrollIntoView({ behavior: 'auto' });
   }
 }
 
 function clearComicRamCache() {
   if (verticalObserver) verticalObserver.disconnect();
+  setTapZonesVisible(true);
   for (const url of pageUrlCache.values()) {
     URL.revokeObjectURL(url);
   }
