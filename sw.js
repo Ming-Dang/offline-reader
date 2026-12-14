@@ -1,4 +1,4 @@
-const CACHE_NAME = 'offline-reader-v2';
+const CACHE_NAME = 'offline-reader-v5';
 
 const CORE_ASSETS = [
   './',
@@ -13,57 +13,50 @@ const CDN_ASSETS = [
   'https://cdnjs.cloudflare.com/ajax/libs/localforage/1.10.0/localforage.min.js'
 ];
 
-// Cài đặt và lưu cache từng file an toàn cho iOS 15
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
       await cache.addAll(CORE_ASSETS);
-      // Tải từng thư viện CDN riêng lẻ để tránh lỗi dây chuyền trên Safari cũ
       for (const url of CDN_ASSETS) {
         try {
           const response = await fetch(url, { mode: 'cors' });
-          if (response.ok) {
-            await cache.put(url, response);
-          }
-        } catch (err) {
-          // Bỏ qua nếu lúc cài mạng chập chờn, sẽ tự cache lại khi mở app lần sau
-        }
+          if (response.ok) await cache.put(url, response);
+        } catch (err) {}
       }
     })
   );
 });
 
-// Xóa toàn bộ cache phiên bản cũ để giải phóng bộ nhớ trên iPhone 7 Plus
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
-      )
-    ).then(() => self.clients.claim())
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
 });
 
-// Phục vụ offline tức thì từ Cache, đồng thời cập nhật ngầm khi có mạng
+// Network-First cho mã nguồn ứng dụng, Cache-First cho thư viện CDN
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const url = event.request.url;
+
+  if (url.includes('cdnjs.cloudflare.com') || url.includes('cdn.jsdelivr.net')) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => cached || fetch(event.request))
+    );
+    return;
+  }
 
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      const fetchPromise = fetch(event.request)
-        .then((networkResponse) => {
-          if (networkResponse && (networkResponse.status === 200 || networkResponse.type === 'opaque')) {
-            const responseClone = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, responseClone);
-            });
-          }
-          return networkResponse;
-        })
-        .catch(() => null);
-
-      return cachedResponse || fetchPromise;
-    })
+    fetch(event.request)
+      .then((networkResponse) => {
+        if (networkResponse && networkResponse.status === 200) {
+          const copy = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return networkResponse;
+      })
+      .catch(() => caches.match(event.request))
   );
 });
